@@ -1,8 +1,7 @@
 # T06 — Development Services — Acceptance Evidence Record
 
-**Ready for formal acceptance review.** The merged startup command and the
-PostgreSQL restart persistence test both passed on 2026-11-28. All original T06
-criteria have evidence. The formal acceptance decision remains pending.
+**FORMALLY ACCEPTED on 2026-11-28.** The project owner accepted T06 after the
+runtime verification recorded below. [Formal acceptance decision](T06-formal-acceptance.md)
 [T06 master-plan entry](master-plan/Safethrift-T01-T53-Original-Master-Plan.txt#L30-L36)
 
 ## Post-merge runtime verification, 2026-11-28

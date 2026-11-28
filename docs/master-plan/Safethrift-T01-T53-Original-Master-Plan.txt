@@ -33,7 +33,7 @@ docker-compose.yml with postgres:16, redis:7-alpine, and mailhog (local email te
 Infrastructure
 Needs:
 T01
-Ready for formal acceptance review (2026-11-28). On merged main 99939b23, the root startup command exited 0, the PostgreSQL marker survived a restart, and the service and network checks passed. Evidence: docs/T06-development-services-acceptance.md.
+FORMALLY ACCEPTED (2026-11-28). Implementation PR #5, documentation PR #6 and runtime evidence PR #7. Decision: docs/T06-formal-acceptance.md. Evidence: docs/T06-development-services-acceptance.md.
 T07
 Configure Railway project
 Create Railway project. Add three services: NestJS app (from GitHub), PostgreSQL plugin, Redis plugin. Set NODE_ENV=production. Do not add real secrets yet — use placeholder values until T28.
