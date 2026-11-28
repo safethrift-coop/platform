@@ -1,9 +1,96 @@
 # T06 — Development Services — Acceptance Evidence Record
 
-- **Disposition:** **IMPLEMENTATION MERGED AND CI-VERIFIED — ACCEPTANCE EVIDENCE UPDATED FOR REVIEW.**
-- **Acceptance evidence:** Updated and submitted for review through a separate documentation pull request
-- **Formal acceptance decision:** Pending review, approval and merge of this documentation pull request
-- **Evidence update date:** 2026-11-19, Africa/Lagos (UTC+01:00)
+**Ready for formal acceptance review.** The merged startup command and the
+PostgreSQL restart persistence test both passed on 2026-11-28. All original T06
+criteria have evidence. The formal acceptance decision remains pending.
+[T06 master-plan entry](master-plan/Safethrift-T01-T53-Original-Master-Plan.txt#L30-L36)
+
+## Post-merge runtime verification, 2026-11-28
+
+The test ran from a clean worktree at `99939b23e57206088032a5ae986f38b0f972042d`,
+the fetched `origin/main` containing implementation PR #5 and documentation PR #6.
+The host ran Linux Mint 22.3 (x86_64), Docker Engine 29.10.1, Compose v5.8.1,
+Node.js v22.21.1 and npm 11.8.0. The Docker context was `default` and the local
+Compose project was `platform`. All times below are UTC.
+
+### Startup and service checks
+
+From the repository root, `npm run dev:services` exited **0** with this output:
+
+```text
+> safethrift-platform@1.0.0 dev:services
+> docker compose -f docker-compose.yml up -d --no-recreate postgres redis mailhog
+
+ Container safethrift_postgres Running
+ Container safethrift_redis Running
+ Container safethrift_mailhog Running
+```
+
+All three containers were already running. Their Compose configuration hashes
+matched the merged service definitions before startup. Docker inspection immediately
+after startup showed the same three container IDs and the same three start times.
+
+| Compose service and image | Existing container ID (short) | Published TCP port (host → container) | Observed result |
+|---|---|---|---|
+| `postgres` · `postgres:16-alpine` | `41c60472f1e3` | `5434 → 5432` | Healthy. PostgreSQL reported 16.13. After restart, `pg_isready` reported “accepting connections” and SQL succeeded against `safethrift_dev`. |
+| `redis` · `redis:7-alpine` | `90b28372d261` | `6378 → 6379` | Healthy. On host loopback, `AUTH` returned `OK`, then `PING` returned `PONG` on the same connection. Redis reported 7.4.7. |
+| `mailhog` · `mailhog/mailhog:latest` | `2e943f22f285` | `8025 → 8025` (UI), `1025 → 1025` (SMTP) | Running. HTTP `GET /` returned 200 and the MailHog UI. SMTP greeting, `EHLO`, `NOOP` and `QUIT` returned 220, 250, 250 and 221. No email was sent. |
+
+PostgreSQL's readiness check targets `safethrift_dev` using the configured role.
+Redis uses an authenticated ping. Both Docker health checks run every 10 seconds
+with a 5-second timeout and five retries. MailHog has no Docker health check.
+The shared bridge `platform_default` had exactly these three endpoints, all on
+network ID `eeaea7e9137a5171c717fd43bb2cf3a82248244341df66f3ef45604dab189470`.
+
+### PostgreSQL restart and cleanup
+
+1. Docker showed `safethrift_postgres` using the named local volume
+   `platform_postgres_data` (Compose key `postgres_data`), mounted read/write at
+   `/var/lib/postgresql/data`. PostgreSQL reported the same data directory.
+   Catalog checks found 22 public tables in `safethrift_dev` and zero user tables
+   or enabled event triggers in the separate `postgres` maintenance database.
+   The cluster had no other client sessions, open client transactions, prepared
+   transactions or replication connections.
+2. In `postgres`, the probe confirmed that
+   `public.t06_verify_6b59b86c7b434985adc23f833a6045ef` was absent, then
+   created it as a regular table and committed one UUID with synchronous commit
+   enabled. A separate connection read the row and table identity shown below.
+3. After rechecking activity, the probe ran `docker restart --timeout -1` on
+   the existing PostgreSQL container ID. Its Docker start time changed from
+   `14:44:14.934538323` to `16:28:19.780547686`. By `16:28:31`, Docker
+   reported healthy, PostgreSQL accepted connections, and a fresh SQL connection
+   returned the same row. The container ID and volume mount matched the baseline.
+
+   | Read from the maintenance database | Marker UUID | Table OID | Persistence |
+   |---|---|---:|---|
+   | Before restart, 16:28:19 | `8110d022-5553-423e-98be-ce4634caa694` | 18621 | permanent |
+   | After restart, 16:28:31 | `8110d022-5553-423e-98be-ce4634caa694` | 18621 | permanent |
+
+4. At `16:28:32`, after checking the table OID and its single marker row,
+   the probe dropped only that table with `RESTRICT`. A fresh lookup using
+   `to_regclass` returned NULL and the maintenance database again had zero user
+   tables. The development database still had 22 public tables. The check read
+   catalog metadata only in that database and did not compare application rows.
+
+Final Docker inspection showed the same network attachments, ports and container
+IDs. Redis and MailHog retained their original start times. The PostgreSQL volume
+retained its creation timestamp of `2026-04-21T02:38:18+01:00`. Redis retained
+its existing `platform_redis_data` mount at `/data`. The test exercised a
+restart of the existing PostgreSQL container with its existing named volume.
+
+T01's [formal acceptance record](T01-repository-governance-acceptance.md)
+satisfies the sole dependency. GitHub also records successful historical CI
+runs [#68](https://github.com/safethrift-coop/platform/actions/runs/44616937741),
+[#69](https://github.com/safethrift-coop/platform/actions/runs/44618181311),
+[#70](https://github.com/safethrift-coop/platform/actions/runs/44621007714) and
+[#71](https://github.com/safethrift-coop/platform/actions/runs/44621732832).
+
+## Historical evidence through PR #6, 2026-11-19
+
+The rest of this record preserves the earlier evidence and the review status at
+the time of PR #6. The November 18–19 observations below predate the November 28
+startup, restart and endpoint checks above.
+
 - **Historical reassessment date:** 2026-11-19, Africa/Lagos (UTC+01:00), before the implementation merge
 - **Repository:** https://github.com/safethrift-coop/platform
 - **Historically inspected checkout:** /home/princewill/Projects/safethrift-coop/platform
@@ -792,7 +879,7 @@ Initial and final file hashes, Git index hash, HEAD and working-tree status
 matched. The final Git/file check completed at
 2026-11-19T10:44:50.917511Z.
 
-**Verification limitations and scope**
+**Historical verification limitations and scope (2026-11-19)**
 
 1. **Resolved after implementation merge:** At the original reassessment, the
    startup script was an approved, unstaged working-tree addition, absent from
@@ -823,7 +910,7 @@ matched. The final Git/file check completed at
    or network restrictions. Authorized read-only retries outside the sandbox
    succeeded and supplied the runtime evidence recorded here.
 
-**Disposition and review gate**
+**Historical disposition and review gate (2026-11-19)**
 
 **Implementation: merged and CI-verified.** PR #5 merged the exact approved
 development-services script into `main`; feature CI #68 and merge/main CI #69
