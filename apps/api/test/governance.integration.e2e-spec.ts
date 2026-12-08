@@ -146,14 +146,22 @@ describe('Governance — HTTP and real PostgreSQL', () => {
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
-    if (db) {
-      await db.auditLog.deleteMany({ where: { changedBy: { in: members } } });
-      await db.groupMembership.deleteMany({
-        where: { memberId: { in: members } },
+    if (database) {
+      await database.$transaction(async (tx) => {
+        // Test cleanup only: turn triggers off until this transaction ends.
+        await tx.$executeRawUnsafe(
+          'SET LOCAL session_replication_role = replica',
+        );
+        await tx.auditLog.deleteMany({ where: { changedBy: { in: members } } });
+        await tx.groupMembership.deleteMany({
+          where: { memberId: { in: members } },
+        });
+        await tx.memberShare.deleteMany({
+          where: { memberId: { in: members } },
+        });
+        await tx.group.deleteMany({ where: { id: { in: groups } } });
+        await tx.member.deleteMany({ where: { id: { in: members } } });
       });
-      await db.memberShare.deleteMany({ where: { memberId: { in: members } } });
-      await db.group.deleteMany({ where: { id: { in: groups } } });
-      await db.member.deleteMany({ where: { id: { in: members } } });
     }
     if (app) await app.close();
     if (database) await database.onModuleDestroy();

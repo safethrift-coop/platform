@@ -113,23 +113,29 @@ describe('T36 — real PostgreSQL and pg-boss', { concurrency: false, timeout: 6
     process.env.T36_EMAIL_MODE = 'simulate';
   });
   after(async () => {
-    if (jobs) await jobs.stop();
-    if (db) {
-      const logs = await db.reminderLog.findMany({ where: { memberId: { in: members } } });
-      const ids = logs.map(r => r.id);
-      await db.reminderAttempt.deleteMany({ where: { reminderId: { in: ids } } });
-      await db.reminderProviderEvent.deleteMany({ where: { id: { in: eventIds } } });
-      await db.auditLog.deleteMany({ where: { tableName: 'reminder_logs', recordId: { in: ids } } });
-      await db.reminderLog.deleteMany({ where: { id: { in: ids } } });
-      await db.repaymentSchedule.deleteMany({ where: { loanId: { in: loans } } });
-      await db.loan.deleteMany({ where: { id: { in: loans } } });
-      await db.loanApplication.deleteMany({ where: { id: { in: applications } } });
-      await db.memberAccount.deleteMany({ where: { id: { in: accounts } } });
-      await db.member.deleteMany({ where: { id: { in: members } } });
-      await db.onModuleDestroy();
-    }
-    if (sql) await sql.end();
-  });
+  if (jobs) await jobs.stop();
+  if (db) {
+    const logs = await db.reminderLog.findMany({ where: { memberId: { in: members } } });
+    const ids = logs.map(r => r.id);
+    await db.$transaction(async (tx) => {
+      // Test cleanup only: turn triggers off until this transaction ends.
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.reminderAttempt.deleteMany({ where: { reminderId: { in: ids } } });
+      await tx.reminderProviderEvent.deleteMany({ where: { id: { in: eventIds } } });
+      await tx.auditLog.deleteMany({ where: { tableName: 'reminder_logs', recordId: { in: ids } } });
+      await tx.auditLog.deleteMany({ where: { tableName: 'loans', recordId: { in: loans } } });
+      await tx.auditLog.deleteMany({ where: { tableName: 'member_accounts', recordId: { in: accounts } } });
+      await tx.reminderLog.deleteMany({ where: { id: { in: ids } } });
+      await tx.repaymentSchedule.deleteMany({ where: { loanId: { in: loans } } });
+      await tx.loan.deleteMany({ where: { id: { in: loans } } });
+      await tx.loanApplication.deleteMany({ where: { id: { in: applications } } });
+      await tx.memberAccount.deleteMany({ where: { id: { in: accounts } } });
+      await tx.member.deleteMany({ where: { id: { in: members } } });
+    });
+    await db.onModuleDestroy();
+  }
+  if (sql) await sql.end();
+});
 
   it('enforces renewal uniqueness and rolls back expiry and reminder evidence', async () => {
     const expiryId = randomUUID(), firstId = randomUUID();

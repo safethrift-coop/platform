@@ -95,25 +95,28 @@ async function close() {
   closing = true;
   try {
     const ids = await db.$transaction(async (tx) => {
-      const members = await tx.member.findMany({
-        where: { email: { in: [...mailbox.keys()] } },
-        select: { id: true },
-      });
-      const ids = members.map((member) => member.id);
-      const rows = await tx.membershipApplicationSubmission.findMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.auditLog.deleteMany({
-        where: { recordId: { in: rows.map((row) => row.id) } },
-      });
-      await tx.membershipApplicationSubmission.deleteMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.memberRegistration.deleteMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.member.deleteMany({ where: { id: { in: ids } } });
-      return ids;
+  // Test cleanup only: turn triggers off until this transaction ends.
+  await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+  const members = await tx.member.findMany({
+    where: { email: { in: [...mailbox.keys()] } },
+    select: { id: true },
+  });
+  const ids = members.map((member) => member.id);
+  const rows = await tx.membershipApplicationSubmission.findMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.auditLog.deleteMany({
+    where: { recordId: { in: rows.map((row) => row.id) } },
+  });
+  await tx.membershipApplicationSubmission.deleteMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.memberRegistration.deleteMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.member.deleteMany({ where: { id: { in: ids } } });
+  return ids;
+});
     });
     for (const id of ids) await redis.del('refresh:' + id);
     for (const token of mailbox.values())
