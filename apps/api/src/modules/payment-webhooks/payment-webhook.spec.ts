@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import Stripe from 'stripe';
 import {
   paymentConfig,
+  paymentWorkerConfig,
   STRIPE_API_VERSION,
   MAX_WEBHOOK_BYTES,
 } from './payment-webhook.config';
@@ -83,6 +84,50 @@ describe('T38 signatures, configuration, and evidence', () => {
       expect(() =>
         paymentConfig(undefined, { ...process.env, ...patch }),
       ).toThrow();
+  });
+  it('starts a standalone sandbox worker with account scopes and keeps webhook intake disabled', async () => {
+    Object.assign(process.env, {
+      NODE_ENV: 'staging',
+      T38_WEBHOOKS_ENABLED: 'false',
+      T38_WORKER_ENABLED: 'true',
+    });
+    delete process.env.T38_STRIPE_TEST_WEBHOOK_SECRET;
+    delete process.env.T38_GOCARDLESS_TEST_WEBHOOK_SECRET;
+
+    expect(paymentConfig()).toBeUndefined();
+    expect(paymentWorkerConfig('gocardless')).toEqual({
+      environment: 'test',
+      accountScope: 'ORfixture',
+      provider: 'gocardless',
+    });
+    const jobs = {
+      start: jest.fn().mockResolvedValue(undefined),
+      boss: {
+        work: jest.fn().mockResolvedValue(undefined),
+        schedule: jest.fn().mockResolvedValue(undefined),
+      },
+    };
+    const service = { recover: jest.fn().mockResolvedValue(undefined) };
+    const worker = new PaymentWorkers(
+      jobs as unknown as PaymentJobsService,
+      service as unknown as PaymentWebhooksService,
+    );
+    await worker.onApplicationBootstrap();
+    expect(jobs.start).toHaveBeenCalledTimes(1);
+    expect(jobs.boss.work).toHaveBeenCalledTimes(2);
+    expect(service.recover).toHaveBeenCalledTimes(1);
+    expect(() =>
+      paymentWorkerConfig(undefined, {
+        ...process.env,
+        T38_ENVIRONMENT: 'live',
+      }),
+    ).toThrow();
+    expect(() =>
+      paymentWorkerConfig(undefined, {
+        ...process.env,
+        T38_WEBHOOKS_ENABLED: 'true',
+      }),
+    ).toThrow();
   });
   it('uses the official Stripe verifier with exact bytes and timestamp tolerance', () => {
     const body = stripeBody();

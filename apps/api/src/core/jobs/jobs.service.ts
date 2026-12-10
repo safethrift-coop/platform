@@ -1,9 +1,14 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { PgBoss, Queue } from 'pg-boss';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import type { Logger } from 'winston';
 import { PrismaService } from '../database/prisma.service';
+import {
+  DATABASE_CONNECTION,
+  databaseConnection,
+  type DatabaseConnection,
+} from '../database/database-connection';
 
 export const JOB_SCHEMA = 't36_jobs';
 export const QUEUES = {
@@ -38,6 +43,9 @@ export class JobsService implements OnModuleDestroy {
   constructor(
     prisma: PrismaService,
     @Inject(WINSTON_MODULE_PROVIDER) private readonly logger: Logger,
+    @Optional()
+    @Inject(DATABASE_CONNECTION)
+    private readonly configuredConnection?: DatabaseConnection,
   ) {
     // Prisma may have multiple module providers; its disconnect must await all
     // active workers regardless of Nest's module destruction order.
@@ -54,24 +62,20 @@ export class JobsService implements OnModuleDestroy {
     this.library = await import('pg-boss');
     if (this.stopping) throw new Error('T36 startup interrupted by shutdown');
     const boss = new this.library.PgBoss({
-      connectionString: process.env.DATABASE_URL,
+      ...databaseConnection(this.configuredConnection),
       schema: JOB_SCHEMA,
       migrate: false,
       createSchema: false,
+      reindex: false,
+      persistQueueStats: false,
       max: 4,
       connectionTimeoutMillis: 10000,
       persistWarnings: true,
       warningRetentionDays: 30,
-      persistQueueStats: true,
-      queueStatRetentionDays: 7,
     });
     this.boss = boss;
-    boss.on('error', (error) =>
-      this.logger.error('T36 jobs error', { error: error.message }),
-    );
-    boss.on('warning', ({ message }) =>
-      this.logger.warn('T36 jobs warning', { message }),
-    );
+    boss.on('error', () => this.logger.error('T36 jobs error'));
+    boss.on('warning', () => this.logger.warn('T36 jobs warning'));
     try {
       await boss.start();
       await boss.createQueue(QUEUES.dead, {

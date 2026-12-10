@@ -193,6 +193,10 @@ describe('T40 account → verification → application — real PostgreSQL and R
   afterAll(async () => {
     if (database) {
       await database.$transaction(async (tx) => {
+        // Test cleanup only: turn triggers off until this transaction ends.
+        await tx.$executeRawUnsafe(
+          'SET LOCAL session_replication_role = replica',
+        );
         const rows = await tx.membershipApplicationSubmission.findMany({
           where: { memberId: { in: members } },
         });
@@ -208,6 +212,7 @@ describe('T40 account → verification → application — real PostgreSQL and R
         await tx.member.deleteMany({ where: { id: { in: members } } });
       });
     }
+
     if (redis) {
       for (const id of members) await redis.del('refresh:' + id);
       for (const code of verification.values())

@@ -1,23 +1,36 @@
 import { configureRegistrationBody } from './modules/membership/registration/registration-body';
 import { configurePaymentWebhookBody } from './modules/payment-webhooks/payment-webhook-body';
-import * as dotenv from 'dotenv';
-import * as path from 'path';
-
-dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { WinstonModule } from 'nest-winston';
-import { winstonConfig } from './core/logger/logger.config';
 import cookieParser from 'cookie-parser';
-import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './core/filters/global-exception.filter';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import {
+  loadStartupEnvironment,
+  reportStartupFailure,
+  StartupConfigurationError,
+} from './core/config/runtime-secrets';
+import { resolveDatabaseConnection } from './core/database/database-connection';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  loadStartupEnvironment();
+  if (
+    process.env.T38_WORKER_ENABLED === 'true' ||
+    (process.env.T28_SECRET_SOURCE === 'aws' &&
+      (process.env.T36_JOBS_ENABLED === 'true' ||
+        process.env.T38_WEBHOOKS_ENABLED === 'true' ||
+        process.env.SAVINGS_SIMULATION_ENABLED === 'true'))
+  )
+    throw new StartupConfigurationError('api_workload_configuration_invalid');
+
+  const database = await resolveDatabaseConnection('api');
+  const { AppModule } = await import('./app.module.js');
+  const { winstonConfig } = await import('./core/logger/logger.config.js');
+  const app = await NestFactory.create(AppModule.withConnection(database), {
     rawBody: true,
+    abortOnError: false,
     logger: WinstonModule.createLogger(winstonConfig),
   });
 
@@ -117,4 +130,4 @@ async function bootstrap() {
   console.log(`Safethrift API running on port ${port}`);
 }
 
-void bootstrap();
+void bootstrap().catch((error: unknown) => reportStartupFailure('api', error));

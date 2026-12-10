@@ -1,25 +1,42 @@
 import type { Prisma } from '@prisma/client';
 import type { ReminderEmail } from './reminder-email.provider';
 
+export const emailReminderMemberSelect = {
+  firstName: true,
+  email: true,
+  emailVerified: true,
+  membershipStatus: true,
+} satisfies Prisma.MemberSelect;
+
+export const smsEligibilitySelect = {
+  phoneNumber: true,
+  phoneVerifiedAt: true,
+  phoneVerificationSource: true,
+  smsReminderPermissionAt: true,
+  smsReminderPermissionSource: true,
+  smsReminderPermissionRevokedAt: true,
+} satisfies Prisma.MemberSelect;
+
+const reminderLoanSelect = {
+  memberId: true,
+  loanStatus: true,
+  disbursementDate: true,
+} satisfies Prisma.LoanSelect;
+
 export const scheduleInclude = {
   loan: {
     select: {
-      memberId: true,
-      loanStatus: true,
-      disbursementDate: true,
+      ...reminderLoanSelect,
+      member: { select: emailReminderMemberSelect },
+    },
+  },
+} satisfies Prisma.RepaymentScheduleInclude;
+export const smsScheduleInclude = {
+  loan: {
+    select: {
+      ...reminderLoanSelect,
       member: {
-        select: {
-          firstName: true,
-          email: true,
-          emailVerified: true,
-          phoneNumber: true,
-          phoneVerifiedAt: true,
-          phoneVerificationSource: true,
-          smsReminderPermissionAt: true,
-          smsReminderPermissionSource: true,
-          smsReminderPermissionRevokedAt: true,
-          membershipStatus: true,
-        },
+        select: { membershipStatus: true, ...smsEligibilitySelect },
       },
     },
   },
@@ -126,7 +143,12 @@ export function renewalEmail(
   };
 }
 
-export function overdueSms(row: Installment, reminderId: string): SmsPayload {
+export function overdueSms(
+  row: Prisma.RepaymentScheduleGetPayload<{
+    include: typeof smsScheduleInclude;
+  }>,
+  reminderId: string,
+): SmsPayload {
   const amount = row.totalDue.minus(row.totalPaid).toFixed(2);
   const due = row.dueDate.toISOString().slice(0, 10);
   return {

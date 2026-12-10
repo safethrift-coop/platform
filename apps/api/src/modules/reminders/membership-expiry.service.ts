@@ -9,6 +9,22 @@ import { PrismaService } from '../../core/database/prisma.service';
 
 type Store = PrismaService | Pick<Prisma.TransactionClient, '$queryRaw'>;
 
+export async function lockReminderMember(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  memberId: string,
+) {
+  // Keep PostgreSQL's own bounds even if the Prisma process stops responding.
+  await tx.$queryRaw`
+    SELECT pg_catalog.set_config('lock_timeout', '2s', true),
+           pg_catalog.set_config('statement_timeout', '10s', true),
+           pg_catalog.set_config('idle_in_transaction_session_timeout', '10s', true)`;
+  if (process.env.T28_SECRET_SOURCE === 'aws') {
+    await tx.$queryRaw`SELECT t28_identity.lock_reminder_member(${memberId})`;
+  } else {
+    await tx.$queryRaw`SELECT member_id FROM members WHERE member_id = ${memberId} FOR UPDATE`;
+  }
+}
+
 export interface CurrentExpiry {
   id: string;
   memberId: string;
