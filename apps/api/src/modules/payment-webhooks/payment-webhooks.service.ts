@@ -6,7 +6,12 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/database/prisma.service';
-import { paymentConfig, type PaymentProvider } from './payment-webhook.config';
+import {
+  paymentConfig,
+  paymentWorkerConfig,
+  paymentWorkerScopes,
+  type PaymentProvider,
+} from './payment-webhook.config';
 import { hash, verifyEvents } from './payment-webhook.policy';
 import { PaymentJobsService, PAYMENT_QUEUES } from './payment-jobs.service';
 
@@ -156,65 +161,78 @@ export class PaymentWebhooksService {
     });
     return { received: true };
   }
-  async process(eventId: string): Promise<void> {
+  private async finishProcessing(
+    tx: Prisma.TransactionClient,
+    eventId: string,
+    status: 'review' | 'quarantined',
+    reason: string,
+  ) {
+    if (process.env.T28_SECRET_SOURCE === 'aws') {
+      await tx.$executeRaw`
+        UPDATE public.payment_webhook_events
+        SET status = ${status}, reason = ${reason}, "processedAt" = CURRENT_TIMESTAMP
+        WHERE id = ${eventId}`;
+      return;
+    }
+    await tx.paymentWebhookEvent.update({
+      where: { id: eventId },
+      data: { status, reason, processedAt: new Date() },
+    });
+  }
+
+  async process(eventId: string, jobId?: string): Promise<void> {
     // Configuration is checked again at execution time, including on queued work.
-    if (!paymentConfig()) throw new Error('T38 disabled');
+    if (!paymentWorkerConfig()) throw new Error('T38 disabled');
     await this.transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM payment_webhook_events WHERE id = ${eventId} FOR UPDATE`;
       const event = await tx.paymentWebhookEvent.findUniqueOrThrow({
         where: { id: eventId },
       });
-      const config = paymentConfig(event.provider as PaymentProvider)!;
+      const config = paymentWorkerConfig(event.provider as PaymentProvider);
       if (
+        !config ||
         event.environment !== config.environment ||
         event.accountScope !== config.accountScope
       )
         throw new Error('T38 event scope mismatch');
       if (event.status !== 'queued') return;
-      const evidence = event.evidence as Prisma.JsonObject;
+      if (process.env.T28_SECRET_SOURCE === 'aws') {
+        if (!jobId || event.jobId !== jobId) return;
+        const [claim] = await tx.$queryRaw<{ valid: boolean }[]>`
+          SELECT t28_identity.lock_t38_job(${eventId}, ${jobId}::uuid) AS valid`;
+        if (!claim?.valid) return;
+      }
       if (!event.resourceId) {
-        await tx.paymentWebhookEvent.update({
-          where: { id: eventId },
-          data: {
-            status: 'review',
-            reason: 'missing_resource',
-            processedAt: new Date(),
-          },
-        });
+        await this.finishProcessing(tx, eventId, 'review', 'missing_resource');
         return;
       }
-      const common = {
-        eventId,
-        provider: event.provider,
-        environment: event.environment,
-        accountScope: event.accountScope,
-        resourceId: event.resourceId,
-        fact: event.eventType,
-        occurredAt: event.occurredAt,
-      };
+      // Copy the locked event at its stored precision and let PostgreSQL
+      // supply the recording time and review requirement.
+      const observationId = randomUUID();
       if (event.resourceType === 'mandates') {
-        await tx.mandateObservation.create({
-          data: {
-            ...common,
-            replacementId:
-              typeof evidence.replacementId === 'string'
-                ? evidence.replacementId
-                : null,
-          },
-        });
+        await tx.$executeRaw`
+          INSERT INTO public.mandate_observations
+              (id, "eventId", provider, environment, "accountScope", "resourceId",
+               fact, "replacementId", "occurredAt")
+          SELECT ${observationId}, id, provider, environment, "accountScope", "resourceId",
+                 "eventType",
+                 CASE WHEN jsonb_typeof(evidence->'replacementId') = 'string'
+                      THEN evidence->>'replacementId' END,
+                 "occurredAt"
+          FROM public.payment_webhook_events WHERE id = ${eventId}`;
       } else {
-        await tx.paymentObservation.create({
-          data: {
-            ...common,
-            resourceType: event.resourceType,
-            amountMinor:
-              typeof evidence.amountMinor === 'string'
-                ? evidence.amountMinor
-                : null,
-            currency:
-              typeof evidence.currency === 'string' ? evidence.currency : null,
-          },
-        });
+        await tx.$executeRaw`
+          INSERT INTO public.payment_observations
+              (id, "eventId", provider, environment, "accountScope", "resourceId", "resourceType",
+               fact, "amountMinor", currency, "occurredAt")
+          SELECT ${observationId}, id, provider, environment, "accountScope", "resourceId", "resourceType",
+                 "eventType",
+                 CASE WHEN jsonb_typeof(evidence->'amountMinor') = 'string'
+                      THEN (evidence->>'amountMinor')::numeric END,
+                 CASE WHEN jsonb_typeof(evidence->'currency') = 'string'
+                      THEN evidence->>'currency' END,
+                 "occurredAt"
+          FROM public.payment_webhook_events WHERE id = ${eventId}`;
       }
       const observations =
         event.resourceType === 'mandates'
@@ -267,32 +285,33 @@ export class PaymentWebhooksService {
         await tx.paymentWebhookEvent.updateMany({
           where: {
             id: { in: observations.map((row) => row.eventId) },
-            reason: { not: 'event_identity_collision' },
+            status: 'quarantined',
+            reason: 'unmatched_resource_no_business_rule',
           },
           data: { reason: 'unmatched_resource_conflicting_observations' },
         });
       }
       // No mapping or settlement policy is approved. Retain *all* facts, never
       // overwrite a resource's state using event time, and quarantine for review.
-      await tx.paymentWebhookEvent.update({
-        where: { id: eventId },
-        data: {
-          status: 'quarantined',
-          reason: conflicting
-            ? 'unmatched_resource_conflicting_observations'
-            : 'unmatched_resource_no_business_rule',
-          processedAt: new Date(),
-        },
-      });
+      await this.finishProcessing(
+        tx,
+        eventId,
+        'quarantined',
+        conflicting
+          ? 'unmatched_resource_conflicting_observations'
+          : 'unmatched_resource_no_business_rule',
+      );
     });
   }
   async recover(): Promise<void> {
-    if (!paymentConfig() || !this.jobs.boss) return;
+    const scopes = paymentWorkerScopes();
+    if (!scopes.length || !this.jobs.boss) return;
+    const managed = process.env.T28_SECRET_SOURCE === 'aws';
     let cursor = '';
     for (;;) {
       const pending = await this.prisma.$transaction((tx) =>
         tx.paymentWebhookEvent.findMany({
-          where: { status: 'queued', id: { gt: cursor } },
+          where: { status: 'queued', id: { gt: cursor }, OR: scopes },
           take: 200,
           orderBy: { id: 'asc' },
         }),
@@ -302,18 +321,36 @@ export class PaymentWebhooksService {
         const job = event.jobId
           ? await this.jobs.boss.getJobById(PAYMENT_QUEUES.events, event.jobId)
           : null;
-        if (job && !['failed', 'cancelled', 'completed'].includes(job.state))
+        // A managed runtime can change its queue rows. Only disappearance
+        // permits another bounded attempt. A terminal-looking row proves nothing.
+        if (
+          job &&
+          (managed || !['failed', 'cancelled', 'completed'].includes(job.state))
+        )
           continue;
         await this.transaction(async (tx) => {
           const current = await tx.paymentWebhookEvent.findUniqueOrThrow({
             where: { id: event.id },
           });
-          if (current.status !== 'queued' || current.jobId !== event.jobId)
+          if (
+            current.status !== 'queued' ||
+            current.jobId !== event.jobId ||
+            current.provider !== event.provider ||
+            current.environment !== event.environment ||
+            current.accountScope !== event.accountScope
+          )
             return;
           if (job || current.recoveries >= 3) {
             await tx.paymentWebhookEvent.update({
               where: { id: event.id },
               data: { status: 'review', reason: 'processing_exhausted' },
+            });
+            return;
+          }
+          if (managed) {
+            await tx.paymentWebhookEvent.update({
+              where: { id: event.id },
+              data: { recoveries: { increment: 1 } },
             });
             return;
           }

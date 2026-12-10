@@ -2,8 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../core/database/prisma.service';
 import { JobsService, QUEUES } from '../../core/jobs/jobs.service';
-import { MembershipExpiryService } from './membership-expiry.service';
-import { renewalWindow, smsEligible, utcDate } from './reminder-policy';
+import {
+  lockReminderMember,
+  MembershipExpiryService,
+} from './membership-expiry.service';
+import {
+  renewalWindow,
+  smsEligibilitySelect,
+  smsEligible,
+  utcDate,
+} from './reminder-policy';
 
 @Injectable()
 export class RenewalScanService {
@@ -17,6 +25,9 @@ export class RenewalScanService {
     const [{ now }] = await this.prisma.$queryRaw<{ now: Date }[]>`
       SELECT CURRENT_TIMESTAMP AS now`;
     const date = utcDate(now);
+    const smsEnabled =
+      process.env.NODE_ENV === 'test' &&
+      process.env.T36_SMS_MODE === 'simulate';
     let cursor = '';
     let count = 0;
     for (;;) {
@@ -34,9 +45,14 @@ export class RenewalScanService {
           try {
             count += await this.prisma.$transaction(
               async (tx) => {
-                await tx.$queryRaw`SELECT member_id FROM members WHERE member_id = ${memberId} FOR UPDATE`;
+                await lockReminderMember(tx, memberId);
                 const member = await tx.member.findUnique({
                   where: { id: memberId },
+                  select: {
+                    membershipStatus: true,
+                    emailVerified: true,
+                    ...(smsEnabled ? smsEligibilitySelect : {}),
+                  },
                 });
                 const current = await this.expiry.current(memberId, tx);
                 if (
@@ -61,12 +77,7 @@ export class RenewalScanService {
                   member.emailVerified
                 )
                   channels.push('email');
-                if (
-                  process.env.NODE_ENV === 'test' &&
-                  process.env.T36_SMS_MODE === 'simulate' &&
-                  smsEligible(member)
-                )
-                  channels.push('sms');
+                if (smsEnabled && smsEligible(member)) channels.push('sms');
                 let created = 0;
                 for (const channel of channels) {
                   const id = randomUUID();
@@ -99,6 +110,7 @@ export class RenewalScanService {
                     jobId,
                   );
                   await tx.auditLog.create({
+                    select: { id: true },
                     data: {
                       tableName: 'reminder_logs',
                       recordId: id,

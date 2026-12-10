@@ -2,13 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { JobsService, QUEUES } from '../../core/jobs/jobs.service';
 import { PrismaService } from '../../core/database/prisma.service';
-import { MembershipExpiryService } from './membership-expiry.service';
+import {
+  lockReminderMember,
+  MembershipExpiryService,
+} from './membership-expiry.service';
 import {
   overdueSms,
   renewalSms,
   renewalWindow,
-  scheduleInclude,
+  smsEligibilitySelect,
   smsEligible,
+  smsScheduleInclude,
   utcDate,
 } from './reminder-policy';
 import { ReminderSmsProvider } from './reminder-sms.provider';
@@ -43,9 +47,10 @@ export class ReminderSmsDeliveryService {
         // A committed claim is a permanent barrier, including after process death.
         if (row.deliveryStatus !== 'queued' || row.firstAttemptAt !== null)
           return null;
-        await tx.$queryRaw`SELECT member_id FROM members WHERE member_id = ${row.memberId} FOR UPDATE`;
+        await lockReminderMember(tx, row.memberId);
         const member = await tx.member.findUnique({
           where: { id: row.memberId },
+          select: { membershipStatus: true, ...smsEligibilitySelect },
         });
         const [{ now }] = await tx.$queryRaw<
           { now: Date }[]
@@ -75,7 +80,7 @@ export class ReminderSmsDeliveryService {
           ) {
             const schedule = await tx.repaymentSchedule.findUnique({
               where: { id: row.repaymentScheduleId },
-              include: scheduleInclude,
+              include: smsScheduleInclude,
             });
             if (
               schedule &&
