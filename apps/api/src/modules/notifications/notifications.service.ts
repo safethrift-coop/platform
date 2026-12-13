@@ -12,7 +12,6 @@ import { repaymentReminderTemplate } from './templates/repayment-reminder.templa
 
 @Injectable()
 export class NotificationsService {
-  private readonly resend: Resend;
   private readonly fromEmail: string;
   private readonly appUrl: string;
 
@@ -20,8 +19,6 @@ export class NotificationsService {
     @Inject(WINSTON_MODULE_PROVIDER)
     private readonly logger: Logger,
   ) {
-    // Initialise Resend with the API key from environment
-    this.resend = new Resend(process.env['RESEND_API_KEY'] ?? '');
     this.fromEmail =
       process.env['RESEND_FROM_EMAIL'] ?? 'hello@safethrift.coop';
     this.appUrl = process.env['APP_URL'] ?? 'http://localhost:3000';
@@ -41,13 +38,13 @@ export class NotificationsService {
       this.logger.info('EMAIL (dev — not sent)', {
         to,
         subject,
-        preview: html.slice(0, 100),
       });
       return;
     }
 
     try {
-      const { error } = await this.resend.emails.send({
+      const resend = new Resend(process.env['RESEND_API_KEY'] ?? '');
+      const { error } = await resend.emails.send({
         from: this.fromEmail,
         to,
         subject,
@@ -58,19 +55,17 @@ export class NotificationsService {
         this.logger.error('Failed to send email via Resend', {
           to,
           subject,
-          error: error.message,
         });
         return;
       }
 
       this.logger.info('Email sent successfully', { to, subject });
-    } catch (err) {
+    } catch {
       // We never throw from sendEmail — a failed notification
       // should never crash the main operation (deposit, approval, etc.)
       this.logger.error('Email send threw an exception', {
         to,
         subject,
-        error: err instanceof Error ? err.message : String(err),
       });
     }
   }

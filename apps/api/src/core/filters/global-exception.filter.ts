@@ -59,7 +59,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
-        `${request.method} ${request.url} — ${String(exception)}`,
+        `${request.method} ${request.path} — Internal server error`,
       );
     }
 

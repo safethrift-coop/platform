@@ -13,6 +13,7 @@ import {
 import {
   eligible,
   emailPayload,
+  emailReminderMemberSelect,
   IDEMPOTENCY_SAFE_MS,
   overdueEmail,
   renewalEmail,
@@ -124,6 +125,7 @@ export class ReminderDeliveryService {
       if (row.reminderType === 'membership_renewal') {
         const member = await tx.member.findUnique({
           where: { id: row.memberId },
+          select: emailReminderMemberSelect,
         });
         const expiry = await new MembershipExpiryService(this.prisma).current(
           row.memberId,

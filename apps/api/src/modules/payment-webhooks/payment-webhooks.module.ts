@@ -1,6 +1,6 @@
 import { Module, Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { DatabaseModule } from '../../core/database/database.module';
-import { paymentConfig } from './payment-webhook.config';
+import { paymentWorkerConfig } from './payment-webhook.config';
 import { PaymentJobsService, PAYMENT_QUEUES } from './payment-jobs.service';
 import { PaymentWebhooksService } from './payment-webhooks.service';
 import { PaymentWebhooksController } from './payment-webhooks.controller';
@@ -11,7 +11,7 @@ export class PaymentWorkers implements OnApplicationBootstrap {
     private readonly service: PaymentWebhooksService,
   ) {}
   async onApplicationBootstrap() {
-    if (!paymentConfig()) return;
+    if (!paymentWorkerConfig()) return;
     await this.jobs.start();
     try {
       const boss = this.jobs.boss!;
@@ -19,7 +19,7 @@ export class PaymentWorkers implements OnApplicationBootstrap {
         PAYMENT_QUEUES.events,
         { batchSize: 1 },
         async ([job]) => {
-          await this.service.process(job.data.eventId);
+          await this.service.process(job.data.eventId, job.id);
         },
       );
       await boss.work(PAYMENT_QUEUES.recovery, { batchSize: 1 }, async () => {
@@ -40,7 +40,13 @@ export class PaymentWorkers implements OnApplicationBootstrap {
 }
 @Module({
   imports: [DatabaseModule],
-  controllers: [PaymentWebhooksController],
   providers: [PaymentJobsService, PaymentWebhooksService, PaymentWorkers],
+  exports: [PaymentWebhooksService],
+})
+export class PaymentWorkerModule {}
+
+@Module({
+  imports: [PaymentWorkerModule],
+  controllers: [PaymentWebhooksController],
 })
 export class PaymentWebhooksModule {}

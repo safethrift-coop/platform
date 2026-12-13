@@ -132,25 +132,27 @@ async function close() {
   try {
     if (await db.loanApplication.count({where:{memberId:{in:ids}}}) !== 2 || await db.repaymentTransaction.count({where:{memberId:{in:ids}}}) !== 25) throw new Error("Unexpected financial writes");
     await db.$transaction(async (tx) => {
-      await tx.repaymentTransaction.deleteMany({where:{memberId:{in:ids}}});
-      await tx.repaymentSchedule.deleteMany({where:{loanId:loan.id}});
-      await tx.loan.deleteMany({where:{memberId:{in:ids}}});
-      await tx.loanApplication.deleteMany({where:{memberId:{in:ids}}});
-      await tx.savingsPointsReceipt.deleteMany({
-        where: { transaction: { memberId: { in: ids } } },
-      });
-      await tx.savingsRequest.deleteMany({ where: { memberId: { in: ids } } });
-      await tx.complianceFlag.deleteMany({ where: { memberId: { in: ids } } });
-      await tx.auditLog.deleteMany({ where: { changedBy: { in: ids } } });
-      await tx.savingsTransaction.deleteMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.withdrawalTransaction.deleteMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.memberAccount.deleteMany({ where: { memberId: { in: ids } } });
-      await tx.member.deleteMany({ where: { id: { in: ids } } });
-    });
+  // Test cleanup only: turn triggers off until this transaction ends.
+  await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+  await tx.repaymentTransaction.deleteMany({where:{memberId:{in:ids}}});
+  await tx.repaymentSchedule.deleteMany({where:{loanId:loan.id}});
+  await tx.loan.deleteMany({where:{memberId:{in:ids}}});
+  await tx.loanApplication.deleteMany({where:{memberId:{in:ids}}});
+  await tx.savingsPointsReceipt.deleteMany({
+    where: { transaction: { memberId: { in: ids } } },
+  });
+  await tx.savingsRequest.deleteMany({ where: { memberId: { in: ids } } });
+  await tx.complianceFlag.deleteMany({ where: { memberId: { in: ids } } });
+  await tx.auditLog.deleteMany({ where: { changedBy: { in: ids } } });
+  await tx.savingsTransaction.deleteMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.withdrawalTransaction.deleteMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.memberAccount.deleteMany({ where: { memberId: { in: ids } } });
+  await tx.member.deleteMany({ where: { id: { in: ids } } });
+});
     for (const memberId of ids) await redis.del('refresh:' + memberId);
     await app.close();
     await db.onModuleDestroy();

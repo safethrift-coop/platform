@@ -169,6 +169,10 @@ describe('T41 dashboard — real PostgreSQL, JWT and Redis', () => {
     try {
       if (db)
         await database.$transaction(async (tx) => {
+          // Test cleanup only: turn triggers off until this transaction ends.
+          await tx.$executeRawUnsafe(
+            'SET LOCAL session_replication_role = replica',
+          );
           await tx.savingsPointsReceipt.deleteMany({
             where: { transaction: { memberId: { in: ids } } },
           });
