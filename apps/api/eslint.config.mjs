@@ -50,4 +50,13 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  {
+    // Standalone browser-test fixture: not part of the TS project, so
+    // run it with general ESLint rules only (no type-aware rules).
+    files: ['test/fixtures/t40-browser-server.mjs'],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {
+      sourceType: 'module',
+    },
+  },
 );
