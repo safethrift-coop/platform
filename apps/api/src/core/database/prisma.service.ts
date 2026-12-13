@@ -3,9 +3,17 @@ import {
   OnModuleInit,
   OnModuleDestroy,
   Logger,
+  Inject,
+  Optional,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { StartupConfigurationError } from '../config/runtime-secrets';
+import {
+  DATABASE_CONNECTION,
+  databaseConnection,
+  type DatabaseConnection,
+} from './database-connection';
 
 @Injectable()
 export class PrismaService implements OnModuleInit, OnModuleDestroy {
@@ -17,10 +25,15 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     this.disconnectHooks.add(hook);
   }
 
-  constructor() {
+  constructor(
+    @Optional()
+    @Inject(DATABASE_CONNECTION)
+    configuredConnection?: DatabaseConnection,
+  ) {
     const { PrismaClient } = require('@prisma/client');
     const adapter = new PrismaPg({
-      connectionString: process.env['DATABASE_URL'] ?? '',
+      ...databaseConnection(configuredConnection),
+      connectionTimeoutMillis: 10000,
     });
     this.client = new PrismaClient({ adapter });
   }
@@ -131,7 +144,12 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.client.$connect();
+    try {
+      await this.client.$connect();
+      await this.client.$queryRaw`SELECT 1`;
+    } catch {
+      throw new StartupConfigurationError('database_connection_failed');
+    }
     this.logger.log('Database connected');
   }
 

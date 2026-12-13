@@ -151,22 +151,25 @@ async function close() {
   if (closing) return;
   closing = true;
   try {
-    await db.$transaction(async (tx) => {
-      await tx.savingsPointsReceipt.deleteMany({
-        where: { transaction: { memberId: { in: ids } } },
-      });
-      await tx.savingsRequest.deleteMany({ where: { memberId: { in: ids } } });
-      await tx.complianceFlag.deleteMany({ where: { memberId: { in: ids } } });
-      await tx.auditLog.deleteMany({ where: { changedBy: { in: ids } } });
-      await tx.savingsTransaction.deleteMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.withdrawalTransaction.deleteMany({
-        where: { memberId: { in: ids } },
-      });
-      await tx.memberAccount.deleteMany({ where: { memberId: { in: ids } } });
-      await tx.member.deleteMany({ where: { id: { in: ids } } });
-    });
+   await db.$transaction(async (tx) => {
+  // Test cleanup only: turn triggers off until this transaction ends,
+  // so the append-only rule and the audit triggers do not fire.
+  await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+  await tx.savingsPointsReceipt.deleteMany({
+    where: { transaction: { memberId: { in: ids } } },
+  });
+  await tx.savingsRequest.deleteMany({ where: { memberId: { in: ids } } });
+  await tx.complianceFlag.deleteMany({ where: { memberId: { in: ids } } });
+  await tx.auditLog.deleteMany({ where: { changedBy: { in: ids } } });
+  await tx.savingsTransaction.deleteMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.withdrawalTransaction.deleteMany({
+    where: { memberId: { in: ids } },
+  });
+  await tx.memberAccount.deleteMany({ where: { memberId: { in: ids } } });
+  await tx.member.deleteMany({ where: { id: { in: ids } } });
+});
     for (const memberId of ids) await redis.del('refresh:' + memberId);
     await app.close();
     await db.onModuleDestroy();

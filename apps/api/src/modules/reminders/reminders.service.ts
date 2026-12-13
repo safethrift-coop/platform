@@ -7,6 +7,7 @@ import { JobsService, QUEUES } from '../../core/jobs/jobs.service';
 import {
   eligible,
   scheduleInclude,
+  smsScheduleInclude,
   smsEligible,
   utcDate,
 } from './reminder-policy';
@@ -96,6 +97,7 @@ export class RemindersService {
                   jobId,
                 );
                 await tx.auditLog.create({
+                  select: { id: true },
                   data: {
                     tableName: 'reminder_logs',
                     recordId: reminderId,
@@ -166,7 +168,7 @@ export class RemindersService {
               async (tx) => {
                 const row = await tx.repaymentSchedule.findUnique({
                   where: { id },
-                  include: scheduleInclude,
+                  include: smsScheduleInclude,
                 });
                 if (
                   !row ||
@@ -201,6 +203,7 @@ export class RemindersService {
                 if (!inserted.count) return false;
                 await this.jobs.enqueue(tx, QUEUES.sms, { reminderId }, jobId);
                 await tx.auditLog.create({
+                  select: { id: true },
                   data: {
                     tableName: 'reminder_logs',
                     recordId: reminderId,

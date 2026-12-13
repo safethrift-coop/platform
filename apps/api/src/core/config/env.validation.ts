@@ -9,6 +9,7 @@ import {
   IsString,
   Min,
   MinLength,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -20,6 +21,9 @@ enum Environment {
 }
 
 class EnvironmentVariables {
+  @IsIn(['local', 'aws'])
+  T28_SECRET_SOURCE: string = 'local';
+
   @IsIn(['true', 'false'])
   T36_JOBS_ENABLED: string = 'false';
 
@@ -63,6 +67,7 @@ class EnvironmentVariables {
   @Min(1)
   PORT: number = 3000;
 
+  @ValidateIf((env: EnvironmentVariables) => env.T28_SECRET_SOURCE === 'local')
   @IsString()
   DATABASE_URL!: string;
 
@@ -79,10 +84,12 @@ class EnvironmentVariables {
   @MinLength(32)
   JWT_SECRET!: string;
 
+  @ValidateIf((env: EnvironmentVariables) => env.T28_SECRET_SOURCE === 'local')
   @IsString()
   @MinLength(32)
   JWT_REFRESH_SECRET!: string;
 
+  @ValidateIf((env: EnvironmentVariables) => env.T28_SECRET_SOURCE === 'local')
   @IsString()
   @MinLength(64)
   ENCRYPTION_KEY!: string;

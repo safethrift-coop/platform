@@ -1,5 +1,4 @@
 import registrationBody from '../../dist/modules/membership/registration/registration-body.js';
-// Local browser-test harness only; never imported by the application.
 import { Test } from '@nestjs/testing';
 import { ValidationPipe } from '@nestjs/common';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
@@ -95,6 +94,10 @@ async function close() {
   closing = true;
   try {
     const ids = await db.$transaction(async (tx) => {
+      // Test cleanup only: turn triggers off until this transaction ends.
+      await tx.$executeRawUnsafe(
+        'SET LOCAL session_replication_role = replica',
+      );
       const members = await tx.member.findMany({
         where: { email: { in: [...mailbox.keys()] } },
         select: { id: true },

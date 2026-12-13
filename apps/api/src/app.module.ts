@@ -1,5 +1,6 @@
 import { PaymentWebhooksModule } from './modules/payment-webhooks/payment-webhooks.module';
 import { Module } from '@nestjs/common';
+import type { DynamicModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
@@ -7,6 +8,7 @@ import { validate } from './core/config/env.validation';
 import { RedisModule } from './core/redis/redis.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { DatabaseModule } from './core/database/database.module';
+import type { DatabaseConnection } from './core/database/database-connection';
 import { MembersModule } from './modules/members/members.module';
 import { MembershipModule } from './modules/membership/membership.module';
 import { LoggerModule } from './core/logger/logger.module';
@@ -28,6 +30,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     ConfigModule.forRoot({
       isGlobal: true,
       validate,
+      ignoreEnvFile: process.env.T28_SECRET_SOURCE === 'aws',
       envFilePath: ['.env.local', '.env'],
     }),
     ThrottlerModule.forRoot([
@@ -49,8 +52,9 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     ScoringModule,
     NotificationsModule,
     GovernanceModule,
-    RemindersModule,
-    PaymentWebhooksModule,
+    ...(process.env.T28_SECRET_SOURCE === 'aws'
+      ? []
+      : [RemindersModule, PaymentWebhooksModule]),
   ],
   controllers: [AppController],
   providers: [
@@ -60,4 +64,11 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     },
   ],
 })
-export class AppModule {}
+export class AppModule {
+  static withConnection(connection: DatabaseConnection): DynamicModule {
+    return {
+      module: AppModule,
+      imports: [DatabaseModule.withConnection(connection)],
+    };
+  }
+}

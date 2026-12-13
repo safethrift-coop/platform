@@ -12,6 +12,8 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
+    "start:t36": "node dist/worker t36",
+    "start:t38": "node dist/worker t38",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
@@ -19,6 +21,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "test:e2e:t24": "cd ../.. && bash apps/api/test/t24-harness-security.sh --acceptance",
+    "test:t28-workloads": "node --test test/t28-workload.integration.test.mjs",
     "test:migrations": "node test/verify-savings-migrations.mjs",
     "test:governance-migrations": "node test/verify-governance-migration.mjs",
     "jobs:migrate": "node scripts/migrate-jobs.mjs",
@@ -30,6 +33,8 @@
     "test:registration-migrations": "node test/verify-registration-migration.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.1183.0",
+    "@aws-sdk/credential-provider-http": "^3.972.89",
     "@nestjs/bull": "^11.0.4",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.4",

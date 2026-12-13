@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   CallHandler,
   Inject,
+  HttpException,
 } from '@nestjs/common';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Logger } from 'winston';
@@ -49,7 +50,7 @@ export class LoggingInterceptor implements NestInterceptor {
             memberId,
           });
         },
-        error: (error: Error) => {
+        error: (error: unknown) => {
           const duration = Date.now() - startTime;
 
           this.logger.warn('HTTP request failed', {
@@ -59,7 +60,8 @@ export class LoggingInterceptor implements NestInterceptor {
             ip,
             userAgent,
             memberId,
-            error: error.message,
+            statusCode:
+              error instanceof HttpException ? error.getStatus() : 500,
           });
         },
       }),

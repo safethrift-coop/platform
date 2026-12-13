@@ -4,28 +4,34 @@ import pg from 'pg';
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString)
   throw new Error('Explicit DATABASE_URL is required; no development fallback');
-const artifact = await readFile(
-  new URL(
-    '../../../packages/prisma/pgboss/12.38.0-payment-install.sql',
-    import.meta.url,
-  ),
-  'utf8',
-);
-if (artifact !== getConstructionPlans('t38_jobs'))
+const provider = process.env.T38_WORKER_PROVIDER;
+if (provider && provider !== 'stripe' && provider !== 'gocardless')
+  throw new Error('Expected a supported T38 queue provider');
+const schema = provider ? `t38_jobs_${provider}` : 't38_jobs';
+const artifact = (
+  await readFile(
+    new URL(
+      '../../../packages/prisma/pgboss/12.38.0-payment-install.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+).replaceAll('t38_jobs', schema);
+if (artifact !== getConstructionPlans(schema))
   throw new Error('Pinned pg-boss SQL artifact differs from installed package');
 const client = new pg.Client({ connectionString });
 await client.connect();
 try {
-  const { rows } = await client.query(
-    "SELECT to_regclass('t38_jobs.version') AS installed",
-  );
+  const { rows } = await client.query('SELECT to_regclass($1) AS installed', [
+    `${schema}.version`,
+  ]);
   if (!rows[0].installed) await client.query(artifact);
 } finally {
   await client.end();
 }
 const boss = new PgBoss({
   connectionString,
-  schema: 't38_jobs',
+  schema,
   migrate: false,
   createSchema: false,
   supervise: false,
